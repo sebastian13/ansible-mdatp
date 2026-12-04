@@ -88,3 +88,8 @@ mdatp_scan_ignore_exclusions: false
 mdatp_scan_custom_paths: []
 mdatp_scan_custom_day: 1          # 1-7 = Sunday-Saturday, 8 = every day
 mdatp_scan_custom_time_of_day: 300
+
+# --- Health check ---
+# Fail if mdatp is not healthy or real-time protection is off after the run,
+# e.g. because a Defender portal / Intune policy sets another enforcement level.
+mdatp_health_check: true

@@ -1,0 +1,38 @@
+---
+
+# Reports the effective state, which may come from a Defender portal / Intune policy
+# (security settings management) instead of mdatp_managed.json.
+# Read-only, so it also runs in check mode; skipped if mdatp is not installed yet.
+
+# Retries: wdavdaemon needs a moment to answer after an install, upgrade or restart.
+- name: Get mdatp health
+  ansible.builtin.command: "timeout 30 mdatp health --field {{ item }}"
+  loop:
+    - healthy
+    - real_time_protection_enabled
+    - managed_by
+  register: mdatp_health
+  changed_when: false
+  check_mode: false
+  retries: 12
+  delay: 10
+  until: mdatp_health.rc == 0
+  when: mdatp_installed_version != '0'
+
+- name: Check mdatp health and real-time protection
+  ansible.builtin.assert:
+    that:
+      - mdatp_health_values.healthy is search('^true')
+      - mdatp_health_values.real_time_protection_enabled is search('^true')
+    fail_msg: >-
+      healthy: {{ mdatp_health_values.healthy }},
+      real_time_protection_enabled: {{ mdatp_health_values.real_time_protection_enabled }},
+      managed_by: {{ mdatp_health_values.managed_by or 'local' }}.
+      {{ 'Settings come from a Defender portal / Intune policy, not from this role: fix the policy.'
+         if mdatp_health_values.managed_by else '' }}
+    success_msg: "healthy, real-time protection enabled (managed_by: {{ mdatp_health_values.managed_by or 'local' }})"
+  vars:
+    mdatp_health_values: >-
+      {{ dict(mdatp_health.results | map(attribute='item')
+              | zip(mdatp_health.results | map(attribute='stdout') | map('trim') | map('replace', '"', ''))) }}
+  when: mdatp_installed_version != '0'

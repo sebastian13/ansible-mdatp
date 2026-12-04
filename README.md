@@ -93,6 +93,14 @@ ansible -m shell -a 'mdatp health --details scheduled_scan' all
 ansible -m shell -a 'mdatp scan list' all
 ```
 
+## Health Check
+
+At the end of the run, the role checks `mdatp health` and fails if the agent is not `healthy` or real-time protection is off. The check reports the effective state: if `managed_by` is set (e.g. `MDE`), the settings come from a Defender portal / Intune policy (security settings management), which takes precedence over `mdatp_managed.json`. The check is read-only and also runs with `--check`.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `mdatp_health_check` | `true` | Fail if mdatp is not healthy or real-time protection is disabled. |
+
 ## Onboarding via group_vars
 
 This allows multiple tenants/customers in one inventory. Extract `mdatp_onboard.json` from the onboarding zip and put its content into the group_vars of the respective customer, e.g. `inventory/customer-a/group_vars/all/mdatp.yml`:
