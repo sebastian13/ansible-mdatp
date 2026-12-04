@@ -109,3 +109,10 @@
     mdatp_custom_minutes: >-
       {{ mdatp_scan_custom_time_of_day | int
          + ((mdatp_scan_randomize_hours | int * 60 + 1) | random(seed=inventory_hostname ~ 'custom')) }}
+
+# Cron entries of earlier setups are not managed by the tasks above and would keep running.
+- name: Remove legacy scan cron entries
+  ansible.builtin.cron:
+    name: "{{ item }}"
+    state: absent
+  loop: "{{ mdatp_scan_legacy_cron_names }}"

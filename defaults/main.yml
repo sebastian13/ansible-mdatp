@@ -88,6 +88,10 @@ mdatp_scan_ignore_exclusions: false
 mdatp_scan_custom_paths: []
 mdatp_scan_custom_day: 1          # 1-7 = Sunday-Saturday, 8 = every day
 mdatp_scan_custom_time_of_day: 300
+# Cron entries (by name) of earlier setups that are always removed
+mdatp_scan_legacy_cron_names:
+  - Microsoft Defender Daily Scan
+  - Microsoft Defender Monthly Full Scan
 
 # --- Health check ---
 # Fail if mdatp is not healthy or real-time protection is off after the run,

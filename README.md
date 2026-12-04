@@ -77,6 +77,7 @@ The built-in scheduler requires mdatp `101.26032.0000` or later. On older agents
 | `mdatp_scan_custom_paths` | `[]` | Paths for an additional weekly custom scan (always cron), e.g. `['/docker']`. |
 | `mdatp_scan_custom_day` | `1` | `1`-`7` = Sunday-Saturday, `8` = every day. |
 | `mdatp_scan_custom_time_of_day` | `300` | Minutes after midnight, `300` = 05:00. |
+| `mdatp_scan_legacy_cron_names` | `[Microsoft Defender Daily Scan, Microsoft Defender Monthly Full Scan]` | Cron entries (by name) of earlier setups, always removed. |
 
 Example `group_vars` for a customer with large file servers:
 
