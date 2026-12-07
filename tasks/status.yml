@@ -1,0 +1,71 @@
+---
+
+# Read-only status report, run with --tags status. Scans scheduled by a Defender portal / Intune policy
+# run inside wdavdaemon, not as a separate process: its threads, memory and open files show them.
+
+- name: Collect mdatp status
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      echo "load: $(cut -d' ' -f1-3 /proc/loadavg), cpus: $(nproc)"
+      # The load average counts threads: a hanging wdavdaemon can block threads of other processes (fanotify).
+      echo "threads running/blocked: $(ps -eLo stat= | grep -c '^R') running, $(ps -eLo stat= | grep -c '^D') in state D"
+      ps -eLo stat=,wchan:32=,comm= | awk '$1 ~ /^[RD]/ {print $1, $2, $3}' | sort | uniq -c | sort -rn | head -n 5
+      echo "--- memory"
+      free -m | awk 'NR == 2 {print "host: " $2 " MiB total, " $7 " MiB available"}'
+      mib() { v=$(cat "$1" 2>/dev/null); [[ $v =~ ^[0-9]+$ ]] && echo "$((v / 1048576)) MiB" || echo "${v:-n/a}"; }
+      # Defender limits itself in its own cgroup: above memory.high the kernel throttles the scanner.
+      for cg in $(for p in $(pgrep -x wdavdaemon); do cut -d: -f3 "/proc/$p/cgroup"; done | sort -u); do
+        d=/sys/fs/cgroup$cg
+        echo "cgroup $cg: current $(mib $d/memory.current), high $(mib $d/memory.high), max $(mib $d/memory.max)," \
+          "events: $(grep -E '^(high|max|oom_kill) ' $d/memory.events 2>/dev/null | tr '\n' ' ')"
+      done
+      echo "--- wdavdaemon processes"
+      ps -C wdavdaemon -o pid,etime,time,pcpu,rss,args --sort=-pcpu || echo "not running"
+      for pid in $(pgrep -x wdavdaemon); do
+        echo "pid $pid: $(ls /proc/$pid/fd | wc -l) open files, $(ls -l /proc/$pid/fd | grep -c '(deleted)') deleted, $(ls /proc/$pid/task | wc -l) threads"
+        # What the scanner holds open, as exclusion patterns (IDs as *): deleted files with their name pattern.
+        if [ "$(ls /proc/$pid/fd | wc -l)" -gt 200 ]; then
+          fds=$(mktemp)
+          find /proc/$pid/fd -type l -printf '%l\n' 2>/dev/null | grep '^/' > "$fds"
+          sed -E 's/[0-9a-f]{32,}/*/g' "$fds" \
+            | awk '{ d = sub(/ \(deleted\)$/, ""); n = split($0, a, "/"); sub(/\/[^\/]*$/, "/");
+                     if (d) print $0 (a[n] ~ /\*/ ? a[n] : "*") " (deleted)"; else print $0 }' \
+            | sort | uniq -c | sort -rn | head -n 10
+          # Docker creates a <exec-id>.pid file in the container's runtime directory for every exec and healthcheck.
+          grep -oE 'moby/\.?[0-9a-f]{64}' "$fds" | sort | uniq -c | sort -rn | head -n 3 \
+            | while read -r n id; do
+                id=${id#moby/}; id=${id#.}
+                echo "  container ${id:0:12}: $n open files, $(docker ps -a --no-trunc 2>/dev/null | awk -v id="$id" '$1 == id {print $NF, $2}')"
+              done
+          rm -f "$fds"
+        fi
+      done
+      echo "--- scans started by cron or by hand"
+      pgrep -af '^(/usr/bin/)?mdatp scan' || echo "none"
+      grep -rHi 'mdatp scan' /var/spool/cron/crontabs /etc/cron.d 2>/dev/null || echo "no cron entries"
+      echo "--- mdatp health"
+      fields='healthy|health_issues|app_version|definitions_status|definitions_updated'
+      fields+='|real_time_protection_enabled|behavior_monitoring|passive_mode_enabled|managed_by'
+      timeout 30 mdatp health | grep -E "^($fields)\s" \
+        || echo "mdatp health failed or timed out (rc $?)"
+      echo "--- exclusions"
+      timeout 30 mdatp exclusion list || echo "mdatp exclusion list failed or timed out"
+      echo "--- last scan log entries"
+      grep -hE '\[\{(scheduledScan|systemScanner)\}\]' /var/log/microsoft/mdatp/microsoft_defender_core*.log 2>/dev/null \
+        | tail -n 8 || echo "none"
+      echo "--- real-time protection: busiest processes"
+      if rtp=$(timeout 30 mdatp diagnostic real-time-protection-statistics --sort --top 5 2>&1); then
+        head -n 30 <<< "$rtp"
+      else
+        echo "not available: $(head -n 1 <<< "$rtp")"
+      fi
+    executable: /bin/bash
+  register: mdatp_status
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Show mdatp status
+  ansible.builtin.debug:
+    var: mdatp_status.stdout_lines

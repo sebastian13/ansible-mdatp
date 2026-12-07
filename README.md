@@ -102,6 +102,20 @@ At the end of the run, the role checks `mdatp health` and fails if the agent is 
 | --- | --- | --- |
 | `mdatp_health_check` | `true` | Fail if mdatp is not healthy or real-time protection is disabled. |
 
+## Status
+
+`--tags status` runs only a read-only status report and changes nothing. It shows per host:
+
+- load and the threads behind it (running / blocked, with the kernel function they wait in)
+- host memory and the memory limits of Defender's own cgroup: above `memory.high` the kernel throttles the scanner
+- wdavdaemon processes with runtime, open and deleted files and threads
+- for processes with many open files: the files as exclusion patterns (IDs replaced by `*`) and the Docker containers they belong to
+- scans started by cron or by hand, `mdatp health`, effective exclusions and recent scan log entries
+
+```bash
+ansible-playbook -i inventory playbook.yml --tags status
+```
+
 ## Onboarding via group_vars
 
 This allows multiple tenants/customers in one inventory. Extract `mdatp_onboard.json` from the onboarding zip and put its content into the group_vars of the respective customer, e.g. `inventory/customer-a/group_vars/all/mdatp.yml`:
