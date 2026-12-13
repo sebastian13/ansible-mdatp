@@ -32,6 +32,9 @@
 - name: Deploy managed configuration
   ansible.builtin.import_tasks: managed_config.yml
 
+- name: Raise the memory limit of Defender's cgroup
+  ansible.builtin.import_tasks: cgroup_memory.yml
+
 - name: Check health and real-time protection
   ansible.builtin.import_tasks: health_check.yml
   when: mdatp_health_check | bool

@@ -93,6 +93,16 @@ mdatp_scan_legacy_cron_names:
   - Microsoft Defender Daily Scan
   - Microsoft Defender Monthly Full Scan
 
+# --- Memory limit of Defender's cgroup ---
+# mdatp runs in its own cgroup (/mde) and sets memory.high there, e.g. 1 GiB.
+# The cgroup is also charged for the page cache of files mdatp reads. Above memory.high
+# the kernel throttles mdatp; real-time protection then blocks file access on the whole
+# host (high load with idle CPUs). memory.high is no reservation, only the throttling threshold.
+# Raise it to this value in bytes, or 'max'. Never lowers a higher limit. ~ = leave mdatp's limit.
+mdatp_cgroup_memory_high: 2147483648
+# How often the limit is checked and restored, e.g. after mdatp restarts its workers
+mdatp_cgroup_memory_check_interval: '15min'
+
 # --- Health check ---
 # Fail if mdatp is not healthy or real-time protection is off after the run,
 # e.g. because a Defender portal / Intune policy sets another enforcement level.

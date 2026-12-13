@@ -1,0 +1,145 @@
+---
+
+# mdatp puts its processes into the cgroup /mde and limits it with memory.high.
+# A helper service raises the limit after every mdatp start and a timer restores it periodically.
+
+- name: Validate cgroup memory limit
+  ansible.builtin.assert:
+    that:
+      - mdatp_cgroup_memory_high is none or mdatp_cgroup_memory_high | string == 'max'
+        or mdatp_cgroup_memory_high | string is match('^[0-9]+$')
+    fail_msg: "mdatp_cgroup_memory_high must be a number of bytes, 'max' or ~ (got {{ mdatp_cgroup_memory_high }})"
+    quiet: true
+
+- name: Deploy memory limit helper
+  when: mdatp_cgroup_memory_high is not none
+  block:
+    - name: Deploy memory limit script
+      ansible.builtin.copy:
+        dest: /usr/local/sbin/mdatp-cgroup-memory-high
+        mode: '0755'
+        owner: root
+        group: root
+        content: |
+          #!/bin/sh
+          # Managed by Ansible (sebastian13.mdatp)
+          # Raises memory.high of Defender's cgroup /mde to the given value (bytes or 'max').
+          # Above memory.high the kernel throttles mdatp; real-time protection then blocks
+          # file access on the whole host. A higher limit is never lowered.
+          set -eu
+          target="${1:?usage: $0 <bytes|max>}"
+          f=/sys/fs/cgroup/mde/memory.high
+
+          systemctl is-active --quiet mdatp || { echo "mdatp is not running"; exit 0; }
+          # wdavdaemon creates the cgroup shortly after its start
+          i=0
+          while [ ! -f "$f" ]; do
+            i=$((i + 1))
+            if [ "$i" -gt 120 ]; then echo "$f not found, nothing to do"; exit 0; fi
+            sleep 1
+          done
+
+          current=$(cat "$f")
+          if [ "$current" = "$target" ] || [ "$current" = max ]; then
+            echo "memory.high of /mde: $current"; exit 0
+          fi
+          if [ "$target" != max ] && [ "$current" -ge "$target" ]; then
+            echo "memory.high of /mde: $current (not lowered to $target)"; exit 0
+          fi
+          echo "$target" > "$f"
+          echo "memory.high of /mde: $current -> $(cat "$f")"
+
+    - name: Deploy memory limit service and timer
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        mode: '0644'
+        owner: root
+        group: root
+        content: "{{ item.content }}"
+      loop:
+        - name: mdatp-cgroup-memory.service
+          content: |
+            # Managed by Ansible (sebastian13.mdatp)
+            [Unit]
+            Description=Raise memory.high of the Microsoft Defender cgroup (/mde)
+            After=mdatp.service
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/mdatp-cgroup-memory-high {{ mdatp_cgroup_memory_high }}
+        - name: mdatp-cgroup-memory.timer
+          content: |
+            # Managed by Ansible (sebastian13.mdatp)
+            [Unit]
+            Description=Restore memory.high of the Microsoft Defender cgroup (/mde)
+
+            [Timer]
+            OnBootSec=5min
+            OnUnitActiveSec={{ mdatp_cgroup_memory_check_interval }}
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+      register: mdatp_cgroup_units
+
+    - name: Create mdatp.service drop-in directory
+      ansible.builtin.file:
+        path: /etc/systemd/system/mdatp.service.d
+        state: directory
+        mode: '0755'
+        owner: root
+        group: root
+
+    # --no-block: the helper waits for the cgroup, which wdavdaemon creates after its start
+    - name: Raise the limit after every mdatp start
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/mdatp.service.d/cgroup-memory.conf
+        mode: '0644'
+        owner: root
+        group: root
+        content: |
+          # Managed by Ansible (sebastian13.mdatp)
+          [Service]
+          ExecStartPost=-/usr/bin/systemctl --no-block start mdatp-cgroup-memory.service
+      register: mdatp_cgroup_dropin
+
+    - name: Enable memory limit timer
+      ansible.builtin.systemd_service:
+        name: mdatp-cgroup-memory.timer
+        enabled: true
+        state: started
+        daemon_reload: "{{ mdatp_cgroup_units is changed or mdatp_cgroup_dropin is changed }}"
+
+    - name: Raise the limit now
+      ansible.builtin.command: /usr/local/sbin/mdatp-cgroup-memory-high {{ mdatp_cgroup_memory_high }}
+      register: mdatp_cgroup_raise
+      changed_when: "'->' in mdatp_cgroup_raise.stdout"
+      when: not ansible_check_mode
+
+    - name: Show memory limit
+      ansible.builtin.debug:
+        msg: "{{ mdatp_cgroup_raise.stdout }}"
+      when: mdatp_cgroup_raise.stdout is defined
+
+# The limit set at runtime stays until mdatp restarts and sets its own value again.
+- name: Remove memory limit helper
+  when: mdatp_cgroup_memory_high is none
+  block:
+    - name: Stop and disable memory limit timer
+      ansible.builtin.systemd_service:
+        name: mdatp-cgroup-memory.timer
+        enabled: false
+        state: stopped
+      failed_when: false
+
+    - name: Remove memory limit files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/mdatp.service.d/cgroup-memory.conf
+        - /etc/systemd/system/mdatp-cgroup-memory.timer
+        - /etc/systemd/system/mdatp-cgroup-memory.service
+        - /usr/local/sbin/mdatp-cgroup-memory-high
+      notify: Reload systemd

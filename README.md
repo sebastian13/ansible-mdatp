@@ -102,6 +102,17 @@ At the end of the run, the role checks `mdatp health` and fails if the agent is 
 | --- | --- | --- |
 | `mdatp_health_check` | `true` | Fail if mdatp is not healthy or real-time protection is disabled. |
 
+## Memory Limit
+
+mdatp runs in its own cgroup `/mde` and limits it with `memory.high` (e.g. 1 GiB; lower on hosts with less RAM). The cgroup is also charged for the page cache of the files mdatp reads. Once it reaches the limit, the kernel throttles mdatp, and real-time protection blocks file access on the whole host: high load with idle CPUs, slow services, and `mdatp` commands that hang. `--tags status` shows the limit and how often it was hit (`memory.events`, `high`).
+
+The role raises the limit with a helper service, started after every mdatp start (drop-in `mdatp.service.d/cgroup-memory.conf`) and by a timer. A higher limit set by mdatp is never lowered. `memory.high` is not a reservation: mdatp's own memory stays the same, and the page cache in the cgroup is reclaimed when other processes need memory.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `mdatp_cgroup_memory_high` | `2147483648` | `memory.high` of `/mde` in bytes (2 GiB), or `max`. `~` removes the helper; the raised value stays until mdatp restarts. |
+| `mdatp_cgroup_memory_check_interval` | `15min` | How often the timer restores the limit. |
+
 ## Status
 
 `--tags status` runs only a read-only status report and changes nothing. It shows per host:
